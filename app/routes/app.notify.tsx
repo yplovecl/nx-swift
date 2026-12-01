@@ -1,7 +1,7 @@
 import { render } from "@react-email/render";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
-import { useFetcher, useLoaderData, useLocation, useNavigate } from "@remix-run/react";
+import { useFetcher, useLoaderData, useLocation, useNavigate, type ShouldRevalidateFunction } from "@remix-run/react";
 import {
   Banner,
   BlockStack,
@@ -15,6 +15,7 @@ import {
   Thumbnail,
 } from "@shopify/polaris";
 import { TitleBar } from "@shopify/app-bridge-react";
+import { EmailPreview, type EmailPreviewData } from "../emails/EmailPreview";
 import { NewProductNotification } from "../emails/NewProductNotification";
 import db from "../db.server";
 import { notificationSender } from "../domain.server";
@@ -25,7 +26,7 @@ import {
   type RequestedItem,
 } from "../email-products.server";
 import { normalizeWebUrl, notificationEmail } from "../email-template";
-import { localeFromRequest, translate } from "../i18n";
+import { localeFromRequest, translate, type Locale } from "../i18n";
 import { recordDeliveries, releaseMails, reserveMails, shopQuota } from "../quota.server";
 import { getResend } from "../resend.server";
 import { authenticate } from "../shopify.server";
@@ -72,6 +73,18 @@ type NotifyResult = {
   runId: string;
   message: string;
 };
+
+type NotifyPreviewResult = {
+  selection: string;
+  locale: Locale;
+  preview: EmailPreviewData | null;
+  message: string;
+};
+
+export const shouldRevalidate: ShouldRevalidateFunction = ({ actionResult, defaultShouldRevalidate }) =>
+  actionResult && typeof actionResult === "object" && "preview" in actionResult
+    ? false
+    : defaultShouldRevalidate;
 
 function handleProductAccessError(
   error: unknown,
@@ -286,34 +299,33 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({
   request,
-}: ActionFunctionArgs): Promise<NotifyResult> => {
+}: ActionFunctionArgs): Promise<NotifyResult | NotifyPreviewResult> => {
   const { admin, session } = await authenticate.admin(request);
   const locale = await localeFromRequest(request);
   const t = translate(locale);
   const formData = await request.formData();
+  const isPreview = formData.get("intent") === "preview";
+  const rawItems = formData.get("items");
+  const previewSelection = typeof rawItems === "string" && rawItems.length <= 20000 ? rawItems : "";
+  const previewResult = (preview: EmailPreviewData | null, message = ""): NotifyPreviewResult => ({
+    selection: previewSelection,
+    locale,
+    preview,
+    message,
+  });
   const afterRaw = Number(formData.get("afterId") || 0);
   const afterId = Number.isFinite(afterRaw) && afterRaw > 0 ? afterRaw : 0;
   const runId = readRunId(formData.get("runId"));
-  if (!runId) return rejected(t("notifySendFailed"));
-  const requested = readItems(formData.get("items"));
+  if (!isPreview && !runId) return rejected(t("notifySendFailed"));
+  const reject = (message: string) => isPreview ? previewResult(null, message) : rejected(message, runId);
+  const requested = readItems(rawItems);
   if ("error" in requested) {
-    return rejected(
+    return reject(
       requested.error === "tooMany"
         ? t("notifyTooMany", { count: MAX_PRODUCTS })
         : t("notifySelectProduct"),
-      runId,
     );
   }
-
-  const resend = getResend();
-  if (!resend) return rejected(t("notifyNoKey"), runId);
-
-  const sender = await notificationSender(session.shop);
-  if (sender.from === null) {
-    const key = sender.domain.status === "verified" ? "notifyNoSender" : "notifyDomainPending";
-    return rejected(t(key, { domain: sender.domain.name }), runId);
-  }
-  const from = sender.from;
 
   const ids = [
     ...new Set(
@@ -326,15 +338,49 @@ export const action = async ({
     NOTIFY_PRODUCTS_QUERY,
     { variables: { ids } },
   ).catch((error: unknown) => handleProductAccessError(error, session));
-  if (typeof response === "string") return rejected(t(response), runId);
+  if (typeof response === "string") return reject(t(response));
   const payload = (await response.json()) as NotifyNodesQuery;
 
   if (payload.errors?.length) {
-    return rejected(payload.errors.map((item) => item.message).join("; "), runId);
+    return reject(payload.errors.map((item) => item.message).join("; "));
   }
 
   const selection = makeNotificationProducts(payload.data?.nodes ?? [], requested.items, session.shop, locale);
-  if ("error" in selection) return rejected(t(selection.error), runId);
+  if ("error" in selection) return reject(t(selection.error));
+
+  const template = await db.shopEmailTemplate.findUnique({ where: { shop: session.shop } });
+  const shopName = payload.data?.shop?.name || session.shop;
+  const storefrontUrl = normalizeWebUrl(payload.data?.shop?.primaryDomain?.url ?? "") ?? `https://${session.shop}`;
+  const appUrl = normalizeWebUrl(process.env.SHOPIFY_APP_URL ?? "");
+  const { subject, props: emailProps } = notificationEmail({
+    locale,
+    shopName,
+    storefrontUrl,
+    // PNG of the Shopify Polaris NotificationIcon for email clients without SVG support.
+    brandIconUrl: appUrl ? new URL("/email-notification.png", appUrl).toString() : undefined,
+    products: selection.products,
+    template,
+  });
+
+  if (isPreview) {
+    try {
+      const html = await render(<NewProductNotification {...emailProps} unsubscribeUrl="" previewOnly />);
+      return previewResult({ html, subject, buttonUrl: emailProps.buttonUrl });
+    } catch (error) {
+      console.error("Could not render notification preview", error instanceof Error ? error.name : "unknown");
+      return previewResult(null, t("notifyPreviewFailed"));
+    }
+  }
+
+  const resend = getResend();
+  if (!resend) return rejected(t("notifyNoKey"), runId);
+
+  const sender = await notificationSender(session.shop);
+  if (sender.from === null) {
+    const key = sender.domain.status === "verified" ? "notifyNoSender" : "notifyDomainPending";
+    return rejected(t(key, { domain: sender.domain.name }), runId);
+  }
+  const from = sender.from;
 
   const subscribers: { id: number; email: string }[] = await db.subscriber.findMany({
     where: { shop: session.shop, id: { gt: afterId } },
@@ -357,20 +403,6 @@ export const action = async ({
           message: "",
         };
   }
-
-  const template = await db.shopEmailTemplate.findUnique({ where: { shop: session.shop } });
-  const shopName = payload.data?.shop?.name || session.shop;
-  const storefrontUrl = normalizeWebUrl(payload.data?.shop?.primaryDomain?.url ?? "") ?? `https://${session.shop}`;
-  const appUrl = normalizeWebUrl(process.env.SHOPIFY_APP_URL ?? "");
-  const { subject, props: emailProps } = notificationEmail({
-    locale,
-    shopName,
-    storefrontUrl,
-    // PNG of the Shopify Polaris NotificationIcon for email clients without SVG support.
-    brandIconUrl: appUrl ? new URL("/email-notification.png", appUrl).toString() : undefined,
-    products: selection.products,
-    template,
-  });
 
   const reserved = await reserveMails(session.shop, subscribers.length);
   if (reserved <= 0) {
@@ -498,8 +530,9 @@ export default function NotifyPage() {
   const { search } = useLocation();
   const navigate = useNavigate();
   const t = translate(data.locale);
-  const canSend = data.canSend;
+  const canSend = data.canSend && data.subscriberCount > 0;
   const fetcher = useFetcher<typeof action>();
+  const previewFetcher = useFetcher<typeof action>();
   const [productId, setProductId] = useState(data.products[0]?.id ?? "");
   const [variantId, setVariantId] = useState("");
   const [items, setItems] = useState<PickedItem[]>([]);
@@ -518,6 +551,15 @@ export default function NotifyPage() {
   const variants = selected?.variants?.nodes ?? EMPTY_VARIANTS;
   const selectedVariant = variants.find((variant) => variant.id === variantId);
   const submitting = running || fetcher.state !== "idle";
+  const previewing = previewFetcher.state !== "idle";
+  const selection = itemPayload(items);
+  const previewResult = previewFetcher.data && "preview" in previewFetcher.data
+    ? previewFetcher.data
+    : null;
+  const currentPreview = previewResult?.selection === selection && previewResult.locale === data.locale
+    ? previewResult
+    : null;
+  const sendResult = fetcher.data && "runId" in fetcher.data ? fetcher.data : null;
   const alreadyAdded = items.some(
     (item) => item.productId === productId && item.variantId === variantId,
   );
@@ -537,8 +579,8 @@ export default function NotifyPage() {
   }, [variantId, variants]);
 
   useEffect(() => {
-    if (fetcher.state !== "idle" || !fetcher.data || !running) return;
-    const batch = fetcher.data;
+    if (fetcher.state !== "idle" || !sendResult || !running) return;
+    const batch = sendResult;
     if (batch.runId !== runId) return;
     const key = `${batch.afterId}:${batch.nextAfterId}:${batch.sent}:${batch.failed}:${batch.done}`;
     if (applied.current === key) return;
@@ -559,7 +601,7 @@ export default function NotifyPage() {
       return;
     }
     setRunning(false);
-  }, [fetcher, runId, running, search]);
+  }, [fetcher, runId, running, search, sendResult]);
 
   function searchProducts() {
     const params = new URLSearchParams(search);
@@ -613,30 +655,37 @@ export default function NotifyPage() {
     setDragKey(null);
   }
 
+  function requestPreview() {
+    if (items.length === 0 || previewing || submitting) return;
+    const body = new FormData();
+    body.set("intent", "preview");
+    body.set("items", selection);
+    previewFetcher.submit(body, { method: "post", action: `/app/notify${search}` });
+  }
+
   function startSend() {
-    if (items.length === 0) return;
+    if (!currentPreview?.preview || !canSend || previewing || submitting) return;
     const nextRun = crypto.randomUUID();
-    const payload = itemPayload(items);
-    pendingItems.current = payload;
+    pendingItems.current = selection;
     applied.current = "";
     setRunId(nextRun);
     setTotals({ sent: 0, failed: 0 });
     setFailure("");
     setRunning(true);
     const body = new FormData();
-    body.set("items", payload);
+    body.set("items", selection);
     body.set("afterId", "0");
     body.set("runId", nextRun);
     fetcher.submit(body, { method: "post", action: `/app/notify${search}` });
   }
 
-  const stopped = !running && fetcher.state === "idle" && fetcher.data;
+  const stopped = !running && fetcher.state === "idle" && sendResult;
   const status = running
     ? t("notifyProgress", totals)
     : stopped && failure
       ? `${t("notifyDone", totals)} ${failure}`
-      : stopped && fetcher.data?.message
-        ? fetcher.data.message
+      : stopped && stopped.message
+        ? stopped.message
         : stopped
           ? t("notifyDone", totals)
           : "";
@@ -661,21 +710,6 @@ export default function NotifyPage() {
         {data.error && (
           <Banner tone="critical">
             <p>{data.error}</p>
-          </Banner>
-        )}
-        {status && (
-          <Banner
-            tone={
-              running
-                ? "info"
-                : fetcher.data?.ok === false && totals.sent === 0
-                  ? "critical"
-                  : totals.failed > 0
-                    ? "warning"
-                    : "success"
-            }
-          >
-            <p>{status}</p>
           </Banner>
         )}
         <Card>
@@ -817,17 +851,36 @@ export default function NotifyPage() {
             </BlockStack>
             <Button
               variant="primary"
-              loading={submitting}
-              disabled={items.length === 0 || data.subscriberCount === 0 || !canSend}
-              onClick={startSend}
+              loading={previewing}
+              disabled={items.length === 0 || submitting || previewing}
+              onClick={requestPreview}
             >
-              {data.sendLabel}
+              {t("notifyPreviewButton")}
             </Button>
             <Text as="p" variant="bodySm" tone="subdued">
               {data.hint}
             </Text>
           </BlockStack>
         </Card>
+        {!previewing && currentPreview?.message && (
+          <Banner tone="critical"><p>{currentPreview.message}</p></Banner>
+        )}
+        {!previewing && currentPreview?.preview && (
+          <EmailPreview locale={data.locale} preview={currentPreview.preview} description={t("notifyPreviewHelp")}>
+            {data.subscriberCount === 0 && (
+              <Text as="p" tone="subdued">{t("notifyNoSubscribers")}</Text>
+            )}
+            {status && (
+              <Banner tone={running ? "info" : sendResult?.ok === false && totals.sent === 0
+                ? "critical" : totals.failed > 0 ? "warning" : "success"}>
+                <p>{status}</p>
+              </Banner>
+            )}
+            <Button variant="primary" loading={submitting} disabled={!canSend || submitting} onClick={startSend}>
+              {data.sendLabel}
+            </Button>
+          </EmailPreview>
+        )}
       </BlockStack>
     </Page>
   );

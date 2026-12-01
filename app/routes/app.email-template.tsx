@@ -10,7 +10,6 @@ import {
   InlineGrid,
   InlineStack,
   Page,
-  Text,
   TextField,
 } from "@shopify/polaris";
 import { TitleBar } from "@shopify/app-bridge-react";
@@ -23,6 +22,7 @@ import {
   notificationEmail,
 } from "../email-template";
 import { NewProductNotification } from "../emails/NewProductNotification";
+import { EmailPreview } from "../emails/EmailPreview";
 import { localeFromRequest, translate } from "../i18n";
 import { authenticate } from "../shopify.server";
 
@@ -216,34 +216,7 @@ export default function EmailTemplatePage() {
               </BlockStack>
             </fetcher.Form>
           </Card>
-          <Card>
-            <BlockStack gap="300">
-              <Text as="h2" variant="headingMd">
-                {t("templatePreviewTitle")}
-              </Text>
-              <Text as="p" tone="subdued" variant="bodySm">
-                {t("templatePreviewHelp")}
-              </Text>
-              <Text as="p" breakWord>
-                {t("templatePreviewSubject", { subject: preview.subject })}
-              </Text>
-              <Text as="p" breakWord>
-                {t("templatePreviewUrl", { url: preview.buttonUrl })}
-              </Text>
-              <iframe
-                title={t("templatePreviewTitle")}
-                sandbox=""
-                srcDoc={preview.html}
-                style={{
-                  display: "block",
-                  width: "100%",
-                  height: 720,
-                  border: "1px solid #e3e3e3",
-                  borderRadius: 12,
-                }}
-              />
-            </BlockStack>
-          </Card>
+          <EmailPreview locale={data.locale} preview={preview} description={t("templatePreviewHelp")} />
         </InlineGrid>
       </BlockStack>
     </Page>

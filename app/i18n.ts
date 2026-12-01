@@ -138,7 +138,10 @@ const copy = {
     notifyDrag: "Drag to reorder",
     notifyAlreadyAdded: "This product is already in the list",
     notifyTooMany: "You can add up to {count} products",
-    notifySend: "Send",
+    notifySend: "Send notification",
+    notifyPreviewButton: "Preview",
+    notifyPreviewHelp: "Review the email for the products you selected. Links are disabled in the preview.",
+    notifyPreviewFailed: "Could not generate the email preview. Try again.",
     notifyHint:
       "Showing up to 50 active products. Search to find others, then add the ones you want. Mail is sent in batches; keep this page open until it finishes.",
     notifyProgress: "Sending… {sent} sent, {failed} failed.",
@@ -342,6 +345,9 @@ const copy = {
     notifyAlreadyAdded: "这个商品已经在列表中",
     notifyTooMany: "最多添加 {count} 个商品",
     notifySend: "发送通知",
+    notifyPreviewButton: "预览",
+    notifyPreviewHelp: "请核对本次选中的商品和邮件内容。预览中的链接不可点击。",
+    notifyPreviewFailed: "无法生成邮件预览，请重试。",
     notifyHint:
       "列表最多显示 50 个在售商品，可用搜索查找其他商品，再添加到本次通知。邮件分批发送，请保持页面打开直到结束。",
     notifyProgress: "正在发送… 成功 {sent} 封，失败 {failed} 封。",
