@@ -49,6 +49,7 @@ type Props = {
   footer: string;
   unsubscribeUrl: string;
   unsubscribeLabel: string;
+  previewOnly?: boolean;
 };
 
 const ink = "#20242c";
@@ -101,7 +102,13 @@ function Thumbnail({ url, size }: { url?: string; size: number }) {
   );
 }
 
-function ProductCard({ product }: { product: NotificationProduct }) {
+function ProductCard({
+  product,
+  previewOnly,
+}: {
+  product: NotificationProduct;
+  previewOnly: boolean;
+}) {
   return (
     <Section style={card}>
       <Row>
@@ -112,7 +119,7 @@ function ProductCard({ product }: { product: NotificationProduct }) {
             </Column>
             <Column style={{ padding: "0 12px", verticalAlign: "middle" }}>
               <Link
-                href={product.url}
+                href={previewOnly ? undefined : product.url}
                 style={{ ...productLink, fontSize: 17, fontWeight: 700 }}
               >
                 {product.title}
@@ -164,7 +171,10 @@ function ProductCard({ product }: { product: NotificationProduct }) {
                     <Thumbnail url={variant.imageUrl} size={40} />
                   </Column>
                   <Column style={{ padding: "8px 12px", fontSize: 13 }}>
-                    <Link href={variant.url} style={productLink}>
+                    <Link
+                      href={previewOnly ? undefined : variant.url}
+                      style={productLink}
+                    >
                       {variant.title}
                     </Link>
                   </Column>
@@ -180,7 +190,10 @@ function ProductCard({ product }: { product: NotificationProduct }) {
           ))}
           {product.moreVariantsLabel && (
             <Text style={{ ...text, marginTop: 12, fontSize: 12 }}>
-              <Link href={product.url} style={{ color: blue }}>
+              <Link
+                href={previewOnly ? undefined : product.url}
+                style={{ color: blue }}
+              >
                 {product.moreVariantsLabel}
               </Link>
             </Text>
@@ -205,6 +218,7 @@ export function NewProductNotification({
   footer,
   unsubscribeUrl,
   unsubscribeLabel,
+  previewOnly = false,
 }: Props) {
   return (
     <Html lang={lang}>
@@ -260,11 +274,15 @@ export function NewProductNotification({
             </Heading>
             <Text style={{ ...text, marginBottom: 26 }}>{intro}</Text>
             {products.map((product) => (
-              <ProductCard key={product.url} product={product} />
+              <ProductCard
+                key={product.url}
+                product={product}
+                previewOnly={previewOnly}
+              />
             ))}
             <Section style={{ textAlign: "center", marginTop: 28 }}>
               <Button
-                href={buttonUrl}
+                href={previewOnly ? undefined : buttonUrl}
                 style={{
                   border: `1px solid ${blue}`,
                   borderRadius: 10,
@@ -284,7 +302,10 @@ export function NewProductNotification({
           >
             <Text style={{ ...text, fontSize: 12 }}>{footer}</Text>
             <Text style={{ ...text, fontSize: 12, marginTop: 10 }}>
-              <Link href={unsubscribeUrl} style={{ color: blue }}>
+              <Link
+                href={previewOnly ? undefined : unsubscribeUrl}
+                style={{ color: blue }}
+              >
                 {unsubscribeLabel}
               </Link>
             </Text>

@@ -24,7 +24,7 @@ import {
   type NotifyNodesQuery,
   type RequestedItem,
 } from "../email-products.server";
-import { normalizeWebUrl } from "../email-template";
+import { normalizeWebUrl, notificationEmail } from "../email-template";
 import { localeFromRequest, translate } from "../i18n";
 import { recordDeliveries, releaseMails, reserveMails, shopQuota } from "../quota.server";
 import { getResend } from "../resend.server";
@@ -362,24 +362,15 @@ export const action = async ({
   const shopName = payload.data?.shop?.name || session.shop;
   const storefrontUrl = normalizeWebUrl(payload.data?.shop?.primaryDomain?.url ?? "") ?? `https://${session.shop}`;
   const appUrl = normalizeWebUrl(process.env.SHOPIFY_APP_URL ?? "");
-  const subject = template?.subject || (selection.products.length === 1
-    ? t("emailSubject", { title: selection.products[0]!.title })
-    : t("emailSubjectMany", { shop: shopName }));
-  const emailProps = {
-    lang: locale === "zh" ? "zh-CN" : "en",
+  const { subject, props: emailProps } = notificationEmail({
+    locale,
     shopName,
+    storefrontUrl,
     // PNG of the Shopify Polaris NotificationIcon for email clients without SVG support.
     brandIconUrl: appUrl ? new URL("/email-notification.png", appUrl).toString() : undefined,
-    newArrivals: t("emailNewArrivals"),
-    greeting: t("emailGreeting"),
-    heading: template?.subject || t("emailHeading"),
-    intro: t("emailIntro"),
     products: selection.products,
-    buttonLabel: template?.buttonLabel || t("emailBrowseAll"),
-    buttonUrl: normalizeWebUrl(template?.buttonUrl ?? "") ?? new URL("/collections/all", storefrontUrl).toString(),
-    footer: t("emailFooter", { shop: shopName }),
-    unsubscribeLabel: t("emailUnsubscribe"),
-  };
+    template,
+  });
 
   const reserved = await reserveMails(session.shop, subscribers.length);
   if (reserved <= 0) {
