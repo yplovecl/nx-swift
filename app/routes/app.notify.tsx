@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   InlineStack,
+  Modal,
   Page,
   Select,
   Text,
@@ -540,6 +541,7 @@ export default function NotifyPage() {
   const [totals, setTotals] = useState({ sent: 0, failed: 0 });
   const [failure, setFailure] = useState("");
   const [running, setRunning] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [runId, setRunId] = useState("");
   const [dragKey, setDragKey] = useState<string | null>(null);
   const applied = useRef("");
@@ -657,6 +659,7 @@ export default function NotifyPage() {
 
   function requestPreview() {
     if (items.length === 0 || previewing || submitting) return;
+    setPreviewOpen(true);
     const body = new FormData();
     body.set("intent", "preview");
     body.set("items", selection);
@@ -689,6 +692,21 @@ export default function NotifyPage() {
         : stopped
           ? t("notifyDone", totals)
           : "";
+  const sendStatus = status && (
+    <Banner
+      tone={
+        running
+          ? "info"
+          : sendResult?.ok === false && totals.sent === 0
+            ? "critical"
+            : totals.failed > 0
+              ? "warning"
+              : "success"
+      }
+    >
+      <p>{status}</p>
+    </Banner>
+  );
 
   return (
     <Page title={data.title} subtitle={data.subtitle}>
@@ -849,38 +867,60 @@ export default function NotifyPage() {
                 </BlockStack>
               </div>
             </BlockStack>
-            <Button
-              variant="primary"
+            <Modal
+              open={previewOpen}
+              onClose={() => setPreviewOpen(false)}
+              title={t("templatePreviewTitle")}
+              size="large"
               loading={previewing}
-              disabled={items.length === 0 || submitting || previewing}
-              onClick={requestPreview}
+              sectioned
+              activator={
+                <Button
+                  variant="primary"
+                  fullWidth
+                  loading={previewing}
+                  disabled={items.length === 0 || submitting || previewing}
+                  onClick={requestPreview}
+                >
+                  {t("notifyPreviewButton")}
+                </Button>
+              }
+              primaryAction={
+                currentPreview?.preview && !previewing
+                  ? {
+                      content: data.sendLabel,
+                      loading: submitting,
+                      disabled: !canSend || submitting,
+                      onAction: startSend,
+                    }
+                  : undefined
+              }
             >
-              {t("notifyPreviewButton")}
-            </Button>
+              {currentPreview?.preview ? (
+                <BlockStack gap="300">
+                  {sendStatus}
+                  {data.subscriberCount === 0 && (
+                    <Text as="p" tone="subdued">{t("notifyNoSubscribers")}</Text>
+                  )}
+                  <EmailPreview
+                    locale={data.locale}
+                    preview={currentPreview.preview}
+                    description={t("notifyPreviewHelp")}
+                    height="min(720px, 52vh)"
+                  />
+                </BlockStack>
+              ) : (
+                <Banner tone="critical">
+                  <p>{currentPreview?.message || t("notifyPreviewFailed")}</p>
+                </Banner>
+              )}
+            </Modal>
             <Text as="p" variant="bodySm" tone="subdued">
               {data.hint}
             </Text>
           </BlockStack>
         </Card>
-        {!previewing && currentPreview?.message && (
-          <Banner tone="critical"><p>{currentPreview.message}</p></Banner>
-        )}
-        {!previewing && currentPreview?.preview && (
-          <EmailPreview locale={data.locale} preview={currentPreview.preview} description={t("notifyPreviewHelp")}>
-            {data.subscriberCount === 0 && (
-              <Text as="p" tone="subdued">{t("notifyNoSubscribers")}</Text>
-            )}
-            {status && (
-              <Banner tone={running ? "info" : sendResult?.ok === false && totals.sent === 0
-                ? "critical" : totals.failed > 0 ? "warning" : "success"}>
-                <p>{status}</p>
-              </Banner>
-            )}
-            <Button variant="primary" loading={submitting} disabled={!canSend || submitting} onClick={startSend}>
-              {data.sendLabel}
-            </Button>
-          </EmailPreview>
-        )}
+        {!previewOpen && sendStatus}
       </BlockStack>
     </Page>
   );

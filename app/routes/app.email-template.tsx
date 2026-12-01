@@ -10,6 +10,7 @@ import {
   InlineGrid,
   InlineStack,
   Page,
+  Text,
   TextField,
 } from "@shopify/polaris";
 import { TitleBar } from "@shopify/app-bridge-react";
@@ -216,7 +217,18 @@ export default function EmailTemplatePage() {
               </BlockStack>
             </fetcher.Form>
           </Card>
-          <EmailPreview locale={data.locale} preview={preview} description={t("templatePreviewHelp")} />
+          <Card>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingMd">
+                {t("templatePreviewTitle")}
+              </Text>
+              <EmailPreview
+                locale={data.locale}
+                preview={preview}
+                description={t("templatePreviewHelp")}
+              />
+            </BlockStack>
+          </Card>
         </InlineGrid>
       </BlockStack>
     </Page>
